@@ -293,10 +293,15 @@ class IntegrationTests(unittest.TestCase):
                     contrast_ratio(palette["accent"], palette["background"]),
                 )
                 self.assertGreaterEqual(contrast_ratio(active, inactive), 2.0)
+                self.assertGreater(
+                    contrast_ratio(active, palette["background"]),
+                    contrast_ratio(inactive, palette["background"]),
+                    "the focused window must stand out more than an unfocused one",
+                )
 
     def test_active_borders_are_neutral_never_blue(self):
         expected = {
-            "macos-classic-light": {"window": "#d2d2d2", "panel": "#B0B0B0"},
+            "macos-classic-light": {"window": "#8e8e8e", "panel": "#B0B0B0"},
             "macos-classic-dark": {"window": "#595959", "panel": "#595959"},
         }
         for name, borders in expected.items():
