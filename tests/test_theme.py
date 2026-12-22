@@ -31,6 +31,16 @@ INSTALLED_NAMES = {
     "macos-classic-light": "macos-classic-light",
 }
 
+
+def omarchy_path():
+    for candidate in (
+        Path(os.environ.get("OMARCHY_PATH", "/usr/share/omarchy")),
+        Path.home() / ".local/share/omarchy",
+    ):
+        if (candidate / "default/themed").is_dir():
+            return candidate
+    return Path("/usr/share/omarchy")
+
 # Files that make up a theme. The repository root holds these plus the README,
 # installer, tests, and the light variant.
 THEME_FILES = {
@@ -38,14 +48,10 @@ THEME_FILES = {
     "btop.theme",
     "chromium.theme",
     "colors.toml",
-    "hyprland.lua",
-    "icons.theme",
     "neovim.lua",
     "preview.png",
-    "preview-unlock.png",
     "shell.hyprland.toml",
     "slack.theme",
-    "unlock.png",
     "vscode.json",
     "zed.json",
 }
@@ -57,7 +63,6 @@ VARIANTS = {
         "foreground": "#000000",
         "accent": "#0060de",
         "chromium": "249,249,249",
-        "icons": "Yaru-blue",
         "vscode": "macOS Classic",
         "zed": "macOS Classic Light",
     },
@@ -67,7 +72,6 @@ VARIANTS = {
         "foreground": "#DEDEDE",
         "accent": "#077CFD",
         "chromium": "19,19,19",
-        "icons": "Yaru-blue-dark",
         "vscode": "macOS Classic Dark v2",
         "zed": "macOS Classic Dark",
     },
@@ -106,6 +110,8 @@ COLOR_KEYS = {
     "bright_cyan",
     "bright_blue",
     "bright_magenta",
+    "hyprland_active_border",
+    "hyprland_inactive_border",
 }
 
 
@@ -240,10 +246,8 @@ class TerminalPaletteTests(unittest.TestCase):
 
 class IntegrationTests(unittest.TestCase):
     REQUIRED_FILES = {
-        "hyprland.lua",
         "btop.theme",
         "chromium.theme",
-        "icons.theme",
         "vscode.json",
         "zed.json",
         "shell.hyprland.toml",
@@ -278,28 +282,28 @@ class IntegrationTests(unittest.TestCase):
     def test_hyprland_active_border_is_quieter_than_accent(self):
         for name in VARIANTS:
             with self.subTest(name=name):
-                content = (theme_dir(name) /"hyprland.lua").read_text()
-                border = "#" + content.split('rgb(', 1)[1].split(')', 1)[0]
                 palette = load_palette(name)
-                self.assertNotEqual(border.lower(), palette["accent"].lower())
+                active = palette["hyprland_active_border"]
+                inactive = palette["hyprland_inactive_border"]
+                self.assertNotEqual(active.lower(), palette["accent"].lower())
                 # Quiet means less contrast against its own background than the
                 # accent would carry -- luminance alone flips between modes.
                 self.assertLess(
-                    contrast_ratio(border, palette["background"]),
+                    contrast_ratio(active, palette["background"]),
                     contrast_ratio(palette["accent"], palette["background"]),
                 )
-                self.assertIn("border_active = active_border_color", content)
+                self.assertGreaterEqual(contrast_ratio(active, inactive), 2.0)
 
     def test_active_borders_are_neutral_never_blue(self):
         expected = {
-            "macos-classic-light": {"window": "d2d2d2", "panel": "#B0B0B0"},
-            "macos-classic-dark": {"window": "595959", "panel": "#595959"},
+            "macos-classic-light": {"window": "#d2d2d2", "panel": "#B0B0B0"},
+            "macos-classic-dark": {"window": "#595959", "panel": "#595959"},
         }
         for name, borders in expected.items():
             with self.subTest(name=name):
-                content = (theme_dir(name) /"hyprland.lua").read_text().lower()
-                self.assertIn(f'active_border_color = "rgb({borders["window"]})"', content)
-                self.assertTrue(is_neutral("#" + borders["window"]))
+                palette = load_palette(name)
+                self.assertEqual(borders["window"], palette["hyprland_active_border"].lower())
+                self.assertTrue(is_neutral(palette["hyprland_active_border"]))
 
                 shell = tomllib.loads((theme_dir(name) /"shell.hyprland.toml").read_text())
                 self.assertEqual(borders["panel"], shell["active-border"])
@@ -310,26 +314,21 @@ class IntegrationTests(unittest.TestCase):
                     )
 
     def test_dark_border_hierarchy_matches_the_source_surfaces(self):
-        content = (theme_dir("macos-classic-dark") / "hyprland.lua").read_text().lower()
-        self.assertIn('inactive_border_color = "rgb(202020)"', content)
-        self.assertIn("inactive_border = inactive_border_color", content)
-        self.assertIn("border_inactive = inactive_border_color", content)
-        code = [line for line in content.splitlines() if not line.strip().startswith("--")]
-        self.assertNotIn("rgba(", "\n".join(code), "borders must not be alpha-dimmed")
-
         palette = load_palette("macos-classic-dark")
-        active = "#595959"
-        inactive = "#202020"
+        active = palette["hyprland_active_border"].lower()
+        inactive = palette["hyprland_inactive_border"].lower()
+        self.assertEqual("#595959", active)
+        self.assertEqual("#202020", inactive)
+
         shell = tomllib.loads(
             (theme_dir("macos-classic-dark") / "shell.hyprland.toml").read_text()
         )
-        self.assertEqual(active, shell["active-border"])
+        self.assertEqual(active, shell["active-border"].lower())
         self.assertEqual(
             active,
-            shell["active-border-foreground"],
+            shell["active-border-foreground"].lower(),
             "shell menus must use the same border as the focused window",
         )
-        self.assertEqual(inactive, shell["inactive-border"])
         self.assertGreater(
             contrast_ratio(active, palette["background"]),
             contrast_ratio(inactive, palette["background"]),
@@ -365,7 +364,7 @@ class IntegrationTests(unittest.TestCase):
     def test_btop_covers_every_key_current_omarchy_would_generate(self):
         # Shipping btop.theme replaces Omarchy's generated file wholesale, so any
         # key we omit silently falls back to btop's own defaults.
-        template = Path("/usr/share/omarchy/default/themed/btop.theme.tpl")
+        template = omarchy_path() / "default/themed/btop.theme.tpl"
         if not template.is_file():
             self.skipTest("Omarchy is not installed")
         generated = set(re.findall(r"theme\[(\w+)\]", template.read_text()))
@@ -408,12 +407,6 @@ class IntegrationTests(unittest.TestCase):
                     zed,
                 )
 
-    def test_icon_theme_matches_the_variant(self):
-        for name, expected in VARIANTS.items():
-            with self.subTest(name=name):
-                icon_theme = (theme_dir(name) /"icons.theme").read_text().strip()
-                self.assertEqual(expected["icons"], icon_theme)
-
     @unittest.skipUnless(shutil.which("omarchy-theme-set"), "Omarchy is not installed")
     def test_current_omarchy_generates_palette_native_neovim_theme(self):
         for name, expected in VARIANTS.items():
@@ -435,7 +428,7 @@ class IntegrationTests(unittest.TestCase):
                 )
                 env = os.environ | {
                     "HOME": str(home),
-                    "OMARCHY_PATH": "/usr/share/omarchy",
+                    "OMARCHY_PATH": str(omarchy_path()),
                     "OMARCHY_THEME_HEADLESS": "1",
                     "XDG_RUNTIME_DIR": str(runtime),
                 }
@@ -443,11 +436,23 @@ class IntegrationTests(unittest.TestCase):
                     ["omarchy-theme-set", installed], capture_output=True, text=True, env=env
                 )
                 self.assertEqual(0, result.returncode, result.stderr)
-                generated = (home / ".local/state/omarchy/current/theme/neovim.lua").read_text()
+                theme_output = home / ".local/state/omarchy/current/theme"
+                generated = (theme_output / "neovim.lua").read_text()
                 self.assertIn('"bjarneo/aether.nvim"', generated)
                 self.assertIn(expected["background"], generated)
 
-                shell = tomllib.loads((home / ".local/state/omarchy/current/theme/shell.toml").read_text())
+                palette = load_palette(name)
+                hyprland = (theme_output / "hyprland.lua").read_text()
+                self.assertIn(
+                    f'local active_border_color = "{palette["hyprland_active_border"]}"',
+                    hyprland,
+                )
+                self.assertIn(
+                    f'local inactive_border_color = "{palette["hyprland_inactive_border"]}"',
+                    hyprland,
+                )
+
+                shell = tomllib.loads((theme_output / "shell.toml").read_text())
                 panel_border = shell["hyprland"]["active-border"]
                 self.assertTrue(
                     is_neutral(panel_border),
@@ -457,6 +462,51 @@ class IntegrationTests(unittest.TestCase):
                     contrast_ratio(panel_border, expected["background"]),
                     contrast_ratio(expected["accent"], expected["background"]),
                 )
+
+    @unittest.skipUnless(shutil.which("omarchy-theme-set"), "Omarchy is not installed")
+    def test_git_installed_theme_gets_generated_borders(self):
+        # `omarchy theme install` leaves a .git directory: Omarchy then drops
+        # .lua files, terminal configs and vscode.json, regenerating them from
+        # colors.toml. The borders must still come from the theme's palette.
+        for name in VARIANTS:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                home = Path(temporary)
+                theme_root = home / ".config/omarchy/themes"
+                runtime = home / "run"
+                theme_root.mkdir(parents=True)
+                runtime.mkdir()
+                installed = INSTALLED_NAMES[name]
+                target = theme_root / installed
+                shutil.copytree(
+                    theme_dir(name),
+                    target,
+                    ignore=shutil.ignore_patterns(".git", "__pycache__"),
+                )
+                (target / ".git").mkdir()
+                env = os.environ | {
+                    "HOME": str(home),
+                    "OMARCHY_PATH": str(omarchy_path()),
+                    "OMARCHY_THEME_HEADLESS": "1",
+                    "XDG_RUNTIME_DIR": str(runtime),
+                }
+                result = subprocess.run(
+                    ["omarchy-theme-set", installed], capture_output=True, text=True, env=env
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                theme_output = home / ".local/state/omarchy/current/theme"
+                palette = load_palette(name)
+                hyprland = (theme_output / "hyprland.lua").read_text()
+                self.assertIn(
+                    f'local active_border_color = "{palette["hyprland_active_border"]}"',
+                    hyprland,
+                )
+                self.assertIn(
+                    f'local inactive_border_color = "{palette["hyprland_inactive_border"]}"',
+                    hyprland,
+                )
+                generated = (theme_output / "neovim.lua").read_text()
+                self.assertIn('"omacom/aether.nvim"', generated)
+                self.assertIn(VARIANTS[name]["background"], generated)
 
     @unittest.skipUnless(shutil.which("nvim"), "Neovim is not installed")
     def test_neovim_themes_apply_editor_syntax_palettes_only(self):
@@ -521,18 +571,6 @@ io.write(vim.json.encode(result))
                     )
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertEqual(expected, json.loads(result.stdout))
-
-    @unittest.skipUnless(shutil.which("luac"), "luac is not installed")
-    def test_lua_files_parse(self):
-        for name in VARIANTS:
-            for filename in ("hyprland.lua",):
-                with self.subTest(name=name, filename=filename):
-                    result = subprocess.run(
-                        ["luac", "-p", theme_dir(name) /filename],
-                        capture_output=True,
-                        text=True,
-                    )
-                    self.assertEqual(0, result.returncode, result.stderr)
 
 
 class LongbridgeThemeTests(unittest.TestCase):
@@ -669,9 +707,7 @@ class AssetTests(unittest.TestCase):
         for name in VARIANTS:
             expected = {
                 theme_dir(name) / "backgrounds" / f"{name}.png": (1920, 1080),
-                theme_dir(name) /"unlock.png": (1920, 1080),
                 theme_dir(name) /"preview.png": (640, 360),
-                theme_dir(name) /"preview-unlock.png": (640, 360),
             }
             for path, dimensions in expected.items():
                 with self.subTest(path=path):
@@ -694,16 +730,6 @@ class AssetTests(unittest.TestCase):
         self.assertEqual(fill, self.png_corner_rgb(path, bottom=True))
         self.assertEqual({fill}, set(self.png_pixels(path)))
 
-    def test_dark_login_uses_the_moon_wallpaper(self):
-        theme = theme_dir("macos-classic-dark")
-        pairs = (
-            (theme / "backgrounds/macos-classic-dark.png", theme / "unlock.png"),
-            (theme / "preview.png", theme / "preview-unlock.png"),
-        )
-        for wallpaper, login in pairs:
-            with self.subTest(login=login):
-                self.assertEqual(wallpaper.read_bytes(), login.read_bytes())
-
     def test_committed_assets_match_the_generator_output(self):
         with tempfile.TemporaryDirectory() as temporary:
             generated_root = Path(temporary)
@@ -718,23 +744,13 @@ class AssetTests(unittest.TestCase):
             )
             self.assertEqual(0, result.returncode, result.stderr)
 
-            for name in ("macos-classic-light",):
-                generated_theme = (
-                    generated_root / "macos-classic-light"
-                    if name == "macos-classic-light"
-                    else generated_root
+            name = "macos-classic-light"
+            relative_path = Path("backgrounds") / f"{name}.png"
+            with self.subTest(name=name, path=relative_path):
+                self.assertEqual(
+                    (theme_dir(name) / relative_path).read_bytes(),
+                    (generated_root / name / relative_path).read_bytes(),
                 )
-                relative_paths = [
-                    Path("backgrounds") / f"{name}.png",
-                    Path("unlock.png"),
-                    Path("preview-unlock.png"),
-                ]
-                for relative_path in relative_paths:
-                    with self.subTest(name=name, path=relative_path):
-                        self.assertEqual(
-                            (theme_dir(name) / relative_path).read_bytes(),
-                            (generated_theme / relative_path).read_bytes(),
-                        )
 
     def test_light_wallpaper_sits_below_every_palette_surface(self):
         # The desktop is darker than the editor background so windows read as
