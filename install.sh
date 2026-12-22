@@ -14,14 +14,10 @@ dark_files=(
   btop.theme
   chromium.theme
   colors.toml
-  hyprland.lua
-  icons.theme
   neovim.lua
   preview.png
-  preview-unlock.png
   shell.hyprland.toml
   slack.theme
-  unlock.png
   vscode.json
   zed.json
 )

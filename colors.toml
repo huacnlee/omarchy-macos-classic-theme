@@ -29,3 +29,6 @@ bright_green = "#68DC7C"
 bright_cyan = "#5CDBC6"
 bright_blue = "#7FAEF9"
 bright_magenta = "#B283F8"
+
+hyprland_active_border = "#595959"
+hyprland_inactive_border = "#202020"
